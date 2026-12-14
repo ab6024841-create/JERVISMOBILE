@@ -29,7 +29,7 @@ class SpeechManager(
             setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) = onListeningStarted()
                 override fun onBeginningOfSpeech() {}
-                override fun onRmsChanged(rmsdB: Float) = onRmsChanged(rmsdB)
+                override fun onRmsChanged(rmsdB: Float) { this@SpeechManager.onRmsChanged(rmsdB) }
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() {}
 
