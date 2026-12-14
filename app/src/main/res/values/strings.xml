@@ -5,7 +5,7 @@
     <string name="initial_system_stats">NET: CHECKING | BAT: --% | AUTO: OFF</string>
     <string name="status_ready">STATUS: READY</string>
     <string name="last_command_label">LAST VOICE COMMAND</string>
-    <string name="transcript_hint">মাইক বাটনে ট্যাপ করুন অথবা 'Hey JARVIS' বলুন...</string>
+    <string name="transcript_hint">মাইক বাটনে ট্যাপ করুন অথবা Hey JARVIS বলুন...</string>
     <string name="initial_action_log">&gt; System initialized.
 &gt; Ready for Bengali &amp; English automation commands.</string>
     <string name="lang_bengali">বাংলা</string>
