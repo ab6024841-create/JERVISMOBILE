@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">JARVIS MOBILE AI</string>
+    <string name="system_title">JARVIS OS // FREE EDITION</string>
+    <string name="initial_system_stats">NET: CHECKING | BAT: --% | AUTO: OFF</string>
+    <string name="status_ready">STATUS: READY</string>
+    <string name="last_command_label">LAST VOICE COMMAND</string>
+    <string name="transcript_hint">মাইক বাটনে ট্যাপ করুন অথবা 'Hey JARVIS' বলুন...</string>
+    <string name="initial_action_log">&gt; System initialized.
+&gt; Ready for Bengali &amp; English automation commands.</string>
+    <string name="lang_bengali">বাংলা</string>
+    <string name="lang_english">ENG</string>
+    <string name="wake_word_label">Hey JARVIS</string>
+    <string name="offline_mode_btn">Offline Mode</string>
+    <string name="cd_permissions">Permissions and Setup</string>
+    <string name="cd_tap_to_speak">Tap to Speak</string>
+    <string name="accessibility_service_label">JARVIS Automation Engine</string>
+    <string name="accessibility_service_description">Used strictly during active voice commands to navigate Home/Back/Recents, type searches inside YouTube, and tap calculator buttons. No personal screen data is stored or uploaded.</string>
+    <string name="perm_screen_title">JARVIS PRIVACY &amp; PERMISSIONS</string>
+    <string name="perm_screen_subtitle">JARVIS সম্পূর্ণভাবে Android-এর অফিসিয়াল পারমিশন ব্যবহার করে। আপনার অনুমতি ছাড়া কখনোই কল, মেসেজ বা গুরুত্বপূর্ণ পরিবর্তন করা হবে না।</string>
+    <string name="perm_core_title">1. Core Permissions (Mic, Contacts, Phone, Notifications)</string>
+    <string name="perm_grant_btn">অনুমতি দিন (Grant Permissions)</string>
+    <string name="perm_acc_title">2. Android Accessibility Service (UI Automation)</string>
+    <string name="perm_acc_desc">Home, Back, Recents, YouTube-এ অটো সার্চ এবং Calculator অটোমেশনের জন্য Settings → Accessibility → Installed Apps → JARVIS Automation Engine চালু করুন।</string>
+    <string name="perm_acc_open_btn">Accessibility Settings খুলুন</string>
+    <string name="perm_done_btn">JARVIS HUD-এ ফিরে যান</string>
+</resources>
