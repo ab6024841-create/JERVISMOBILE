@@ -62,12 +62,12 @@ class JarvisAccessibilityService : AccessibilityService() {
     fun queueCalculatorInput(expression: String) {
         activeTask = AutomationTask.CalculatorTask(expression)
         scheduleTaskTimeout()
-        mainHandler.postDelayed({ attemptActiveTask() }, 1200)
+        mainHandler.postDelayed({ attemptActiveTask() }, 1400)
     }
 
     private fun scheduleTaskTimeout() {
         mainHandler.removeCallbacksAndMessages(null)
-        mainHandler.postDelayed({ activeTask = null }, 8000)
+        mainHandler.postDelayed({ activeTask = null }, 9000)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -90,7 +90,7 @@ class JarvisAccessibilityService : AccessibilityService() {
         if (!pkg.contains("youtube", ignoreCase = true)) return
 
         if (task.stage == 0) {
-            val searchBtn = findNodeByDescriptionOrText(root, listOf("Search", "সার্চ"))
+            val searchBtn = findClickableButton(root, listOf("Search", "সার্চ"))
             if (searchBtn != null) {
                 clickNode(searchBtn)
                 task.stage = 1
@@ -117,7 +117,7 @@ class JarvisAccessibilityService : AccessibilityService() {
                 }
             }
             if (!submitted) {
-                val suggestion = findNodeByDescriptionOrText(root, listOf(task.query))
+                val suggestion = findClickableButton(root, listOf(task.query))
                 if (suggestion != null) {
                     clickNode(suggestion)
                 }
@@ -130,24 +130,41 @@ class JarvisAccessibilityService : AccessibilityService() {
         val pkg = root.packageName?.toString() ?: return
         if (!pkg.contains("calc", ignoreCase = true)) return
 
+        // Ensure calculator keypad buttons are actually rendered before firing taps
+        val sampleButton = findClickableButton(root, listOf("1", "১", "5", "৫")) ?: return
+
+        // Keypad is ready; clear activeTask so duplicate events don't re-trigger
         activeTask = null
 
         val tokens = task.expression.map { ch ->
             when (ch) {
-                '*' -> listOf("×", "multiply", "*")
-                '/' -> listOf("÷", "divide", "/")
-                '-' -> listOf("−", "minus", "-")
-                '+' -> listOf("+", "plus")
+                '0' -> listOf("0", "০")
+                '1' -> listOf("1", "১")
+                '2' -> listOf("2", "২")
+                '3' -> listOf("3", "৩")
+                '4' -> listOf("4", "৪")
+                '5' -> listOf("5", "৫")
+                '6' -> listOf("6", "৬")
+                '7' -> listOf("7", "৭")
+                '8' -> listOf("8", "৮")
+                '9' -> listOf("9", "৯")
+                '*' -> listOf("×", "multiply", "গুণ", "*", "x")
+                '/' -> listOf("÷", "divide", "ভাগ", "/")
+                '-' -> listOf("−", "–", "minus", "বিয়োগ", "-")
+                '+' -> listOf("+", "plus", "যোগ")
+                '.' -> listOf(".", "point", "decimal", "দশমিক")
                 else -> listOf(ch.toString())
             }
-        } + listOf(listOf("=", "equals"))
+        } + listOf(listOf("=", "equals", "equal", "সমান"))
 
         tokens.forEachIndexed { idx, labels ->
             mainHandler.postDelayed({
                 val currentRoot = rootInActiveWindow ?: return@postDelayed
-                val btn = findNodeByDescriptionOrText(currentRoot, labels)
-                if (btn != null) clickNode(btn)
-            }, idx * 250L)
+                val btn = findClickableButton(currentRoot, labels)
+                if (btn != null) {
+                    clickNode(btn)
+                }
+            }, 350L + (idx * 300L))
         }
     }
 
@@ -163,26 +180,58 @@ class JarvisAccessibilityService : AccessibilityService() {
         return null
     }
 
-    private fun findNodeByDescriptionOrText(
-        node: AccessibilityNodeInfo,
+    private fun findClickableButton(
+        root: AccessibilityNodeInfo,
         targets: List<String>
+    ): AccessibilityNodeInfo? {
+        // Pass 1: Exact match on text or contentDescription for a clickable button
+        val exact = searchClickableRecursive(root, targets, allowPartial = false)
+        if (exact != null) return exact
+
+        // Pass 2: Partial contentDescription match (only for multi-character labels like "multiply")
+        val multiCharTargets = targets.filter { it.length > 1 }
+        if (multiCharTargets.isNotEmpty()) {
+            return searchClickableRecursive(root, multiCharTargets, allowPartial = true)
+        }
+        return null
+    }
+
+    private fun searchClickableRecursive(
+        node: AccessibilityNodeInfo,
+        targets: List<String>,
+        allowPartial: Boolean
     ): AccessibilityNodeInfo? {
         val text = node.text?.toString()?.trim() ?: ""
         val desc = node.contentDescription?.toString()?.trim() ?: ""
 
-        for (t in targets) {
-            if (text.equals(t, ignoreCase = true) || desc.equals(t, ignoreCase = true) ||
-                desc.contains(t, ignoreCase = true)
-            ) {
-                return node
+        if (isClickableSelfOrParent(node)) {
+            for (t in targets) {
+                val matched = if (!allowPartial) {
+                    text.equals(t, ignoreCase = true) || desc.equals(t, ignoreCase = true)
+                } else {
+                    desc.contains(t, ignoreCase = true)
+                }
+                if (matched) return node
             }
         }
+
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
-            val found = findNodeByDescriptionOrText(child, targets)
+            val found = searchClickableRecursive(child, targets, allowPartial)
             if (found != null) return found
         }
         return null
+    }
+
+    private fun isClickableSelfOrParent(node: AccessibilityNodeInfo): Boolean {
+        var current: AccessibilityNodeInfo? = node
+        var depth = 0
+        while (current != null && depth < 4) {
+            if (current.isClickable) return true
+            current = current.parent
+            depth++
+        }
+        return false
     }
 
     private fun clickNode(node: AccessibilityNodeInfo) {
