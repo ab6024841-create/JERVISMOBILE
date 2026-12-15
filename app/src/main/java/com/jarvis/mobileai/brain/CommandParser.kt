@@ -12,7 +12,7 @@ object CommandParser {
 
         // Split multi-step commands on Bengali & English conjunctions
         val rawSteps = cleaned
-            .split(Regex("""\s+(?:এবং|তারপর|এরপর|and then|then|and)\s+|,\s*""", RegexOption.IGNORE_CASE))
+           .split(Regex("""\s+(?:এবং|ও|তারপর|এরপর|and then|then|and)\s+|,\s*""", RegexOption.IGNORE_CASE))
             .map { it.trim() }
             .filter { it.isNotEmpty() }
 
