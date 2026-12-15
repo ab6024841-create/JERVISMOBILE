@@ -132,7 +132,8 @@ object CommandParser {
 
         // 8. Google Maps Navigation
         if (lower.contains("navigate to") || lower.contains("directions to") || lower.contains("route to") ||
-            lower.contains("যাওয়ার রাস্তা") || lower.contains("ম্যাপে দেখাও") || lower.contains("maps")) {
+            lower.contains("যাওয়ার রাস্তা") || lower.contains("ম্যাপে দেখাও") ||
+            (lower.contains("maps") && !lower.endsWith("খোলো") && !lower.startsWith("open "))) {
             val dest = step
                 .replace(Regex("""(navigate to|directions to|route to|open google maps|google maps|maps|যাওয়ার রাস্তা দেখাও|যাওয়ার রাস্তা|ম্যাপে দেখাও|দেখাও)""", RegexOption.IGNORE_CASE), "")
                 .trim()
@@ -149,44 +150,36 @@ object CommandParser {
             }
         }
 
-        // 10. YouTube Open or Search
-        if (youtubeContext || lower.contains("youtube") || lower.contains("ইউটিউব") || lower.contains("ভিডিও") || lower.contains("video")) {
-            val isJustOpenYouTube = lower.matches(
-                Regex("""^(open|launch|start|ওপেন|খোলো|চালু করো|অন করো)?\s*(youtube|ইউটিউব)\s*(অ্যাপ|app)?\s*(খোলো|ওপেন করো|ওপেন|চালু করো|অন করো)?$""")
-            )
-            if (isJustOpenYouTube) {
-                return JarvisAction.OpenApp("YouTube")
+        // 10. Direct App Launch (Checked BEFORE Search so "Google Drive খোলো" or "ওপেন গুগল" opens the app)
+        val hasSearchIntent = lower.contains("search") || lower.contains("সার্চ") || lower.contains("খোঁজো")
+        val hasOpenIntent = lower.startsWith("open ") || lower.startsWith("launch ") || lower.startsWith("start ") ||
+            lower.startsWith("ওপেন ") || lower.startsWith("খোলো ") ||
+            lower.endsWith("খোলো") || lower.endsWith("ওপেন করো") || lower.endsWith("ওপেন") ||
+            lower.endsWith("চালু করো") || lower.endsWith("অন করো")
+
+        if (!hasSearchIntent && hasOpenIntent) {
+            val appName = step
+                .replace(Regex("""^(open|launch|start|ওপেন|খোলো|চালু করো|অন করো)\s+""", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("""\s*(অ্যাপটি|অ্যাপটা|অ্যাপ|app)?\s*(খোলো|ওপেন করো|ওপেন|চালু করো|অন করো)$""", RegexOption.IGNORE_CASE), "")
+                .trim()
+            if (appName.isNotEmpty()) {
+                return JarvisAction.OpenApp(appName)
             }
+        }
+
+        // 11. YouTube Search
+        if (youtubeContext || lower.contains("youtube") || lower.contains("ইউটিউব") || lower.contains("ভিডিও") || lower.contains("video")) {
             val query = cleanSearchQuery(step)
             if (query.isNotEmpty()) {
                 return JarvisAction.YouTubeSearch(query)
             }
         }
 
-        // 11. Google Open or Search
-        if (lower.contains("search") || lower.contains("সার্চ") || lower.contains("খোঁজো") || lower.contains("গুগল") || lower.contains("google")) {
-            val isJustOpenGoogle = lower.matches(
-                Regex("""^(open|launch|start|ওপেন|খোলো|চালু করো|অন করো)?\s*(google|গুগল)\s*(অ্যাপ|app)?\s*(খোলো|ওপেন করো|ওপেন|চালু করো|অন করো)?$""")
-            )
-            if (isJustOpenGoogle) {
-                return JarvisAction.OpenApp("Google")
-            }
+        // 12. Google Search
+        if (hasSearchIntent || lower.contains("গুগল") || lower.contains("google")) {
             val query = cleanSearchQuery(step)
             if (query.isNotEmpty()) {
                 return JarvisAction.GoogleSearch(query = query, openInChrome = chromeContext)
-            }
-        }
-
-        // 12. Open App (English & Bengali including "ওপেন ...")
-        if (lower.startsWith("open ") || lower.startsWith("launch ") || lower.startsWith("start ") ||
-            lower.startsWith("ওপেন ") || lower.startsWith("খোলো ") ||
-            lower.contains("খোলো") || lower.contains("ওপেন") || lower.contains("চালু করো")) {
-            val appName = step
-                .replace(Regex("""^(open|launch|start|ওপেন|খোলো|চালু করো|অন করো)\s+""", RegexOption.IGNORE_CASE), "")
-                .replace(Regex("""\s*(অ্যাপ|app)?\s*(খোলো|ওপেন করো|ওপেন|চালু করো|অন করো)$""", RegexOption.IGNORE_CASE), "")
-                .trim()
-            if (appName.isNotEmpty()) {
-                return JarvisAction.OpenApp(appName)
             }
         }
 
