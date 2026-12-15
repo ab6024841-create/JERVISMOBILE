@@ -27,6 +27,16 @@ object CommandParser {
                 if (appLower.contains("chrome") || appLower.contains("ক্রোম")) chromeContext = true
                 if (appLower.contains("youtube") || appLower.contains("ইউটিউব")) youtubeContext = true
             }
+
+            // If user says "ক্যালকুলেটর খোলো এবং টু ইনটু টু করো", Calculate already opens Calculator
+            val lastAction = actions.lastOrNull()
+            if (action is JarvisAction.Calculate && lastAction is JarvisAction.OpenApp) {
+                val prevApp = lastAction.appName.lowercase()
+                if (prevApp.contains("calculator") || prevApp.contains("ক্যালকুলেটর")) {
+                    actions.removeAt(actions.lastIndex)
+                }
+            }
+
             actions.add(action)
         }
 
@@ -96,9 +106,10 @@ object CommandParser {
             }
         }
 
-        // 6. Calculator Math Expression
-        if (looksLikeCalculation(lower)) {
-            val expr = extractMathExpression(step)
+        // 6. Calculator Math Expression (Supports digits + Bengali phonetic words like "টু ইনটু টু")
+        val normalizedMath = normalizeMathWords(lower)
+        if (looksLikeCalculation(normalizedMath)) {
+            val expr = extractMathExpression(normalizedMath)
             if (expr.isNotEmpty()) {
                 return JarvisAction.Calculate(expr)
             }
@@ -138,10 +149,12 @@ object CommandParser {
             }
         }
 
-        // 10. YouTube Search (explicit or via context)
+        // 10. YouTube Open or Search
         if (youtubeContext || lower.contains("youtube") || lower.contains("ইউটিউব") || lower.contains("ভিডিও") || lower.contains("video")) {
-            val isJustOpen = lower.matches(Regex("""^(open|launch)?\s*(youtube|ইউটিউব)\s*(খোলো|ওপেন করো|চালু করো)?$"""))
-            if (isJustOpen) {
+            val isJustOpenYouTube = lower.matches(
+                Regex("""^(open|launch|start|ওপেন|খোলো|চালু করো|অন করো)?\s*(youtube|ইউটিউব)\s*(অ্যাপ|app)?\s*(খোলো|ওপেন করো|ওপেন|চালু করো|অন করো)?$""")
+            )
+            if (isJustOpenYouTube) {
                 return JarvisAction.OpenApp("YouTube")
             }
             val query = cleanSearchQuery(step)
@@ -150,9 +163,11 @@ object CommandParser {
             }
         }
 
-        // 11. Google Search
-        if (lower.contains("search") || lower.contains("সার্চ") || lower.contains("খোঁজো") || lower.contains("গুগল")) {
-            val isJustOpenGoogle = lower.matches(Regex("""^(open|launch)?\s*(google|গুগল)\s*(খোলো|ওপেন করো|চালু করো)?$"""))
+        // 11. Google Open or Search
+        if (lower.contains("search") || lower.contains("সার্চ") || lower.contains("খোঁজো") || lower.contains("গুগল") || lower.contains("google")) {
+            val isJustOpenGoogle = lower.matches(
+                Regex("""^(open|launch|start|ওপেন|খোলো|চালু করো|অন করো)?\s*(google|গুগল)\s*(অ্যাপ|app)?\s*(খোলো|ওপেন করো|ওপেন|চালু করো|অন করো)?$""")
+            )
             if (isJustOpenGoogle) {
                 return JarvisAction.OpenApp("Google")
             }
@@ -162,12 +177,13 @@ object CommandParser {
             }
         }
 
-        // 12. Open App (English & Bengali)
+        // 12. Open App (English & Bengali including "ওপেন ...")
         if (lower.startsWith("open ") || lower.startsWith("launch ") || lower.startsWith("start ") ||
+            lower.startsWith("ওপেন ") || lower.startsWith("খোলো ") ||
             lower.contains("খোলো") || lower.contains("ওপেন") || lower.contains("চালু করো")) {
             val appName = step
-                .replace(Regex("""^(open|launch|start)\s+""", RegexOption.IGNORE_CASE), "")
-                .replace(Regex("""(অ্যাপ|app)?\s*(খোলো|ওপেন করো|ওপেন|চালু করো)$""", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("""^(open|launch|start|ওপেন|খোলো|চালু করো|অন করো)\s+""", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("""\s*(অ্যাপ|app)?\s*(খোলো|ওপেন করো|ওপেন|চালু করো|অন করো)$""", RegexOption.IGNORE_CASE), "")
                 .trim()
             if (appName.isNotEmpty()) {
                 return JarvisAction.OpenApp(appName)
@@ -177,20 +193,58 @@ object CommandParser {
         return JarvisAction.Unknown(step)
     }
 
-    private fun looksLikeCalculation(lower: String): Boolean {
-        val hasNumber = lower.any { it.isDigit() || it in '০'..'৯' }
-        val hasOperatorWord = lower.contains("multiplied") || lower.contains("multiply") ||
-            lower.contains("plus") || lower.contains("minus") || lower.contains("divided") ||
-            lower.contains("divide") || lower.contains("into") || lower.contains("হিসাব") ||
-            lower.contains("গুণ") || lower.contains("যোগ") || lower.contains("বিয়োগ") ||
-            lower.contains("ভাগ") || lower.contains("+") || lower.contains("-") ||
-            lower.contains("*") || lower.contains("/") || lower.contains("×") || lower.contains("x")
+    private fun normalizeMathWords(input: String): String {
+        var text = convertBengaliDigits(input)
+
+        val numberWords = listOf(
+            "জিরো" to "0", "শূন্য" to "0",
+            "ওয়ান" to "1", "ওয়ান" to "1", "এক" to "1",
+            "টু" to "2", "দুই" to "2",
+            "থ্রি" to "3", "তিন" to "3",
+            "ফোর" to "4", "চার" to "4",
+            "ফাইভ" to "5", "পাঁচ" to "5",
+            "সিক্স" to "6", "ছয়" to "6", "ছয়" to "6",
+            "সেভেন" to "7", "সাত" to "7",
+            "এইট" to "8", "আট" to "8",
+            "নাইন" to "9", "নয়" to "9", "নয়" to "9",
+            "টেন" to "10", "দশ" to "10"
+        )
+
+        for ((word, digit) in numberWords) {
+            text = text.replace(
+                Regex("""(?<=^|[\s,।?!+\-*/×÷()])${Regex.escape(word)}(?=$|[\s,।?!+\-*/×÷()])"""),
+                digit
+            )
+        }
+
+        text = text
+            .replace("মাল্টিপ্লাইড বাই", "*")
+            .replace("মাল্টিপ্লাই", "*")
+            .replace("ইনটু", "*")
+            .replace("টাইমস", "*")
+            .replace("ডিভাইডেড বাই", "/")
+            .replace("ডিভাইড বাই", "/")
+            .replace("ডিভাইড", "/")
+            .replace("প্লাস", "+")
+            .replace("মাইনাস", "-")
+
+        return text
+    }
+
+    private fun looksLikeCalculation(normalizedLower: String): Boolean {
+        val hasNumber = normalizedLower.any { it.isDigit() }
+        val hasOperatorWord = normalizedLower.contains("multiplied") || normalizedLower.contains("multiply") ||
+            normalizedLower.contains("plus") || normalizedLower.contains("minus") || normalizedLower.contains("divided") ||
+            normalizedLower.contains("divide") || normalizedLower.contains("into") || normalizedLower.contains("হিসাব") ||
+            normalizedLower.contains("গুণ") || normalizedLower.contains("যোগ") || normalizedLower.contains("বিয়োগ") ||
+            normalizedLower.contains("ভাগ") || normalizedLower.contains("+") || normalizedLower.contains("-") ||
+            normalizedLower.contains("*") || normalizedLower.contains("/") || normalizedLower.contains("×") ||
+            normalizedLower.contains("x")
         return hasNumber && hasOperatorWord
     }
 
-    private fun extractMathExpression(step: String): String {
-        var expr = convertBengaliDigits(step.lowercase())
-        expr = expr
+    private fun extractMathExpression(normalizedLower: String): String {
+        val expr = normalizedLower
             .replace("multiplied by", "*")
             .replace("multiply by", "*")
             .replace("multiply", "*")
