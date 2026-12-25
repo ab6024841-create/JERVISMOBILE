@@ -1,18 +1,85 @@
 package com.jarvis.mobileai.brain
 
+import java.text.Normalizer
+
 /**
- * Local offline bilingual (Bengali + English) Multi-Step Command Parser.
- * Works 100% free without any paid API.
+ * Local offline bilingual (Bengali + English) Multi-Step Command Parser
+ * with Fuzzy (Levenshtein) & Phonetic correction for voice-typing typos.
  */
 object CommandParser {
+
+    private val fuzzyDictionary: Map<String, List<String>> = mapOf(
+        "ডায়লার" to listOf("ডায়লার", "ডাইলার", "দয়ালার", "ডায়ালার", "ডায়ালর", "dialer", "diler", "dailer"),
+        "ফটোস" to listOf("ফটোস", "ফোটোস", "ফটোজ", "ফোটোজ", "ফোটো", "photos", "potos", "fotos"),
+        "ক্যালকুলেটর" to listOf("ক্যালকুলেটর", "কেলকুলেটর", "কালকুলেটর", "ক্যালকুলেটার", "calculator", "calculater"),
+        "ক্যামেরা" to listOf("ক্যামেরা", "কেমেরা", "ক্যামের", "camera", "camara"),
+        "ইউটিউব" to listOf("ইউটিউব", "ইউটুব", "ইয়ুটিউব", "উটিউব", "youtube", "utube"),
+        "গুগল" to listOf("গুগল", "গুগোল", "গুগুল", "google", "gogle", "googl"),
+        "ড্রাইভ" to listOf("ড্রাইভ", "ড্রাইব", "drive"),
+        "ক্রোম" to listOf("ক্রোম", "ক্রম", "chrome", "crome"),
+        "হোয়াটসঅ্যাপ" to listOf("হোয়াটসঅ্যাপ", "হোয়াটসআপ", "হোয়াটস্যাপ", "whatsapp", "whatsap"),
+        "সেটিংস" to listOf("সেটিংস", "সেটিং", "সেটিংজ", "settings", "seting"),
+        "ম্যাপস" to listOf("ম্যাপস", "ম্যাপ", "মেপ", "মেপস", "maps"),
+        "জিমেইল" to listOf("জিমেইল", "জিমেল", "gmail"),
+        "খোলো" to listOf("খোলো", "খুলো", "খলো", "খুলুন", "খোল"),
+        "ওপেন" to listOf("ওপেন", "অপেন", "উপেন", "open", "opn"),
+        "ভলিউম" to listOf("ভলিউম", "ভলুম", "ভোলিউম", "volume"),
+        "ওয়াইফাই" to listOf("ওয়াইফাই", "ওআইফাই", "wifi"),
+        "ব্লুটুথ" to listOf("ব্লুটুথ", "ব্লুটুট", "ব্লুটূথ", "bluetooth"),
+        "টর্চ" to listOf("টর্চ", "টর্স", "torch"),
+        "ফ্ল্যাশলাইট" to listOf("ফ্ল্যাশলাইট", "ফ্লাশলাইট", "ফ্লাশ", "flashlight"),
+        "আবহাওয়া" to listOf("আবহাওয়া", "ওয়েদার", "weather"),
+        "সার্চ" to listOf("সার্চ", "সার্ছ", "সারচ", "search", "serch"),
+        "রিসেন্ট" to listOf("রিসেন্ট", "রিসেন্টস", "রিছেন্ট", "recent", "recents"),
+        "ব্যাক" to listOf("ব্যাক", "বেক", "back"),
+        "হোম" to listOf("হোম", "home")
+    )
+
+    private val exactAliasMap: Map<String, String> = buildMap {
+        fuzzyDictionary.forEach { (canonical, variants) ->
+            variants.forEach { variant ->
+                put(normalizeBengali(variant), canonical)
+            }
+        }
+    }
+
+    private val protectedWords: Set<String> = setOf(
+        "হলো", "ভালো", "বলো", "চলো", "হোমে",
+        "বাবা", "দাদা", "কাকা", "মামা", "দিদি", "বোন", "ভাই", "বন্ধু",
+        "নাম", "কাম", "গান", "ছবি", "ভিডিও", "ফোন", "কল", "দাও", "করো", "করে",
+        "থেকে", "এবং", "তারপর", "এরপর", "কেমন", "কত", "হয়", "হয়"
+    ).map { normalizeBengali(it) }.toSet()
+
+    /**
+     * Layer 1 helper: evaluates all up to 5 SpeechRecognizer hypotheses
+     * and returns the best parsed action list.
+     */
+    fun parseBestCandidate(candidates: List<String>): List<JarvisAction> {
+        var bestActions: List<JarvisAction> = emptyList()
+        var bestScore = -1
+
+        for (candidate in candidates) {
+            val actions = parseMultiStep(candidate)
+            if (actions.isEmpty()) continue
+            val knownCount = actions.count { it !is JarvisAction.Unknown }
+            if (knownCount > bestScore) {
+                bestScore = knownCount
+                bestActions = actions
+                if (knownCount == actions.size && knownCount > 0) {
+                    return actions
+                }
+            }
+        }
+        return bestActions
+    }
 
     fun parseMultiStep(rawInput: String): List<JarvisAction> {
         val cleaned = stripWakeWord(rawInput).trim()
         if (cleaned.isEmpty()) return emptyList()
 
-        // Split multi-step commands on Bengali & English conjunctions
+        // Split multi-step commands on Bengali & English conjunctions (including "ও")
         val rawSteps = cleaned
-           .split(Regex("""\s+(?:এবং|ও|তারপর|এরপর|and then|then|and)\s+|,\s*""", RegexOption.IGNORE_CASE))
+            .split(Regex("""\s+(?:এবং|ও|তারপর|এরপর|and then|then|and)\s+|,\s*""", RegexOption.IGNORE_CASE))
             .map { it.trim() }
             .filter { it.isNotEmpty() }
 
@@ -51,14 +118,16 @@ object CommandParser {
     }
 
     private fun parseSingleStep(
-        step: String,
+        rawStep: String,
         chromeContext: Boolean,
         youtubeContext: Boolean
     ): JarvisAction {
+        // Layer 2: Correct common Bengali/English speech-typing typos before matching
+        val step = correctTyposInPhrase(rawStep)
         val lower = step.lowercase().trim()
 
         // 1. System Navigation (Home, Back, Recent Apps)
-        if (lower.matches(Regex(""".*(home screen|go home|হোম স্ক্রিন|হোমে যাও|^home$).*"""))) {
+        if (lower.matches(Regex(""".*(home screen|go home|হোম স্ক্রিন|হোমে যাও|হোম যাও|^home$).*"""))) {
             return JarvisAction.SystemNavigation(NavType.HOME)
         }
         if (lower.matches(Regex(""".*(go back|ব্যাক করো|পিছনে যাও|^back$|ব্যাক).*"""))) {
@@ -97,7 +166,7 @@ object CommandParser {
 
         // 5. Contacts & Calling (Sensitive Action -> Confirmation Required)
         if (lower.startsWith("call ") || lower.contains("phone ") || lower.contains("কল করো") || lower.contains("ফোন করো") || lower.contains("কল দাও")) {
-            val name = step
+            val name = rawStep
                 .replace(Regex("""^(call|phone|dial)\s+""", RegexOption.IGNORE_CASE), "")
                 .replace(Regex("""(কে ফোন করো|কে কল করো|কে কল দাও|ফোন করো|কল করো|কল দাও|কে)$"""), "")
                 .trim()
@@ -117,8 +186,8 @@ object CommandParser {
 
         // 7. Weather, Gold Rate, Cricket News
         if (lower.contains("weather") || lower.contains("আবহাওয়া")) {
-            val location = step
-                .replace(Regex("""(weather|আবহাওয়া|search|সার্চ|দেখাও|বলো|জানাও|in|of|এর|কেমন)""", RegexOption.IGNORE_CASE), "")
+            val location = rawStep
+                .replace(Regex("""(weather|ওয়েদার|ওয়েদার|আবহাওয়া|আবহাওয়া|search|সার্চ|দেখাও|বলো|জানাও|in|of|এর|কেমন)""", RegexOption.IGNORE_CASE), "")
                 .trim()
                 .ifEmpty { null }
             return JarvisAction.WeatherSearch(location)
@@ -133,8 +202,8 @@ object CommandParser {
         // 8. Google Maps Navigation
         if (lower.contains("navigate to") || lower.contains("directions to") || lower.contains("route to") ||
             lower.contains("যাওয়ার রাস্তা") || lower.contains("ম্যাপে দেখাও") ||
-            (lower.contains("maps") && !lower.endsWith("খোলো") && !lower.startsWith("open "))) {
-            val dest = step
+            (lower.contains("maps") && !lower.endsWith("খোলো") && !lower.startsWith("open ") && !lower.startsWith("ওপেন "))) {
+            val dest = rawStep
                 .replace(Regex("""(navigate to|directions to|route to|open google maps|google maps|maps|যাওয়ার রাস্তা দেখাও|যাওয়ার রাস্তা|ম্যাপে দেখাও|দেখাও)""", RegexOption.IGNORE_CASE), "")
                 .trim()
             if (dest.isNotEmpty()) {
@@ -142,15 +211,7 @@ object CommandParser {
             }
         }
 
-        // 9. Image Search (e.g., "Google-এ Virat Kohli-এর ছবি সার্চ করো")
-        if (lower.contains("ছবি") || lower.contains("image") || lower.contains("photo") || lower.contains("picture")) {
-            val query = cleanSearchQuery(step)
-            if (query.isNotEmpty()) {
-                return JarvisAction.ImageSearch(query = query, openInChrome = true)
-            }
-        }
-
-        // 10. Direct App Launch (Checked BEFORE Search so "Google Drive খোলো" or "ওপেন গুগল" opens the app)
+        // 9. Direct App Launch (Checked BEFORE Image/YouTube/Google Search so "Photos খোলো" & "Google Drive খোলো" open apps)
         val hasSearchIntent = lower.contains("search") || lower.contains("সার্চ") || lower.contains("খোঁজো")
         val hasOpenIntent = lower.startsWith("open ") || lower.startsWith("launch ") || lower.startsWith("start ") ||
             lower.startsWith("ওপেন ") || lower.startsWith("খোলো ") ||
@@ -167,9 +228,17 @@ object CommandParser {
             }
         }
 
+        // 10. Image Search (e.g., "Google-এ Virat Kohli-এর ছবি সার্চ করো")
+        if (lower.contains("ছবি") || lower.contains("image") || lower.contains("photo") || lower.contains("picture")) {
+            val query = cleanSearchQuery(rawStep)
+            if (query.isNotEmpty()) {
+                return JarvisAction.ImageSearch(query = query, openInChrome = true)
+            }
+        }
+
         // 11. YouTube Search
         if (youtubeContext || lower.contains("youtube") || lower.contains("ইউটিউব") || lower.contains("ভিডিও") || lower.contains("video")) {
-            val query = cleanSearchQuery(step)
+            val query = cleanSearchQuery(rawStep)
             if (query.isNotEmpty()) {
                 return JarvisAction.YouTubeSearch(query)
             }
@@ -177,13 +246,124 @@ object CommandParser {
 
         // 12. Google Search
         if (hasSearchIntent || lower.contains("গুগল") || lower.contains("google")) {
-            val query = cleanSearchQuery(step)
+            val query = cleanSearchQuery(rawStep)
             if (query.isNotEmpty()) {
                 return JarvisAction.GoogleSearch(query = query, openInChrome = chromeContext)
             }
         }
 
-        return JarvisAction.Unknown(step)
+        return JarvisAction.Unknown(rawStep)
+    }
+
+    private fun correctTyposInPhrase(phrase: String): String {
+        val tokens = phrase.trim().split(Regex("""\s+"""))
+        return tokens.joinToString(" ") { token ->
+            if (token.isEmpty() || token.contains('-') || token.any { it.isDigit() || it in '০'..'৯' }) {
+                token
+            } else {
+                val trimmed = token.trim(',', '.', '?', '!', '।')
+                val corrected = correctSingleWord(trimmed)
+                if (corrected != trimmed) {
+                    token.replace(trimmed, corrected)
+                } else {
+                    token
+                }
+            }
+        }
+    }
+
+    private fun correctSingleWord(word: String): String {
+        val nw = normalizeBengali(word)
+        if (nw.isEmpty()) return word
+
+        exactAliasMap[nw]?.let { return it }
+
+        if (nw.length < 3 || nw in protectedWords) return word
+
+        val wordSkeleton = phoneticSkeleton(nw)
+        var bestCanonical: String? = null
+        var bestScore = 0.0
+
+        for ((canonical, variants) in fuzzyDictionary) {
+            for (variant in variants) {
+                val nv = normalizeBengali(variant)
+                if (nv.length < 3) continue
+
+                val maxLen = maxOf(nw.length, nv.length)
+                val rawSim = 1.0 - (levenshtein(nw, nv).toDouble() / maxLen.toDouble())
+
+                val varSkeleton = phoneticSkeleton(nv)
+                val skSim = if (wordSkeleton.length >= 3 && varSkeleton.length >= 3) {
+                    val skMax = maxOf(wordSkeleton.length, varSkeleton.length)
+                    1.0 - (levenshtein(wordSkeleton, varSkeleton).toDouble() / skMax.toDouble())
+                } else {
+                    0.0
+                }
+
+                if (rawSim >= 0.72 || (skSim >= 0.85 && rawSim >= 0.55)) {
+                    val score = maxOf(rawSim, skSim)
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestCanonical = canonical
+                    }
+                }
+            }
+        }
+
+        return bestCanonical ?: word
+    }
+
+    private fun normalizeBengali(text: String): String {
+        val nfc = Normalizer.normalize(text.lowercase().trim(), Normalizer.Form.NFC)
+        return nfc
+            .replace("\u09A1\u09BC", "\u09DC")
+            .replace("\u09A2\u09BC", "\u09DD")
+            .replace("\u09AF\u09BC", "\u09DF")
+    }
+
+    private fun phoneticSkeleton(text: String): String {
+        var s = normalizeBengali(text)
+            .replace("\u09CD\u09AF", "") // strip ya-phala before mapping যা -> জ
+        val stripChars = setOf('া', 'ি', 'ী', 'ু', 'ূ', 'ৃ', 'ে', 'ৈ', 'ো', 'ৌ', 'ঁ', '্')
+        s = buildString {
+            for (ch in s) {
+                if (ch !in stripChars) append(ch)
+            }
+        }
+        return s
+            .replace('ঈ', 'ই')
+            .replace('ঊ', 'উ')
+            .replace('শ', 'স')
+            .replace('ষ', 'স')
+            .replace('ণ', 'ন')
+            .replace('ৎ', 'ত')
+            .replace("\u09DF", "ই")
+            .replace('য', 'জ')
+            .replace('ভ', 'ব')
+            .replace('অ', 'ও')
+            .replace('উ', 'ও')
+    }
+
+    private fun levenshtein(a: String, b: String): Int {
+        if (a == b) return 0
+        if (a.isEmpty()) return b.length
+        if (b.isEmpty()) return a.length
+
+        var prev = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            val curr = IntArray(b.length + 1)
+            curr[0] = i
+            for (j in 1..b.length) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                curr[j] = minOf(
+                    prev[j] + 1,
+                    curr[j - 1] + 1,
+                    prev[j - 1] + cost
+                )
+            }
+            prev = curr
+        }
+        return prev[b.length]
     }
 
     private fun normalizeMathWords(input: String): String {
@@ -191,21 +371,25 @@ object CommandParser {
 
         val numberWords = listOf(
             "জিরো" to "0", "শূন্য" to "0",
-            "ওয়ান" to "1", "ওয়ান" to "1", "এক" to "1",
+            "ওয়ান" to "1", "এক" to "1",
             "টু" to "2", "দুই" to "2",
             "থ্রি" to "3", "তিন" to "3",
             "ফোর" to "4", "চার" to "4",
             "ফাইভ" to "5", "পাঁচ" to "5",
-            "সিক্স" to "6", "ছয়" to "6", "ছয়" to "6",
+            "সিক্স" to "6", "ছয়" to "6",
             "সেভেন" to "7", "সাত" to "7",
             "এইট" to "8", "আট" to "8",
-            "নাইন" to "9", "নয়" to "9", "নয়" to "9",
+            "নাইন" to "9", "নয়" to "9",
             "টেন" to "10", "দশ" to "10"
         )
 
+        val normText = normalizeBengali(text)
+        text = normText
+
         for ((word, digit) in numberWords) {
+            val normWord = normalizeBengali(word)
             text = text.replace(
-                Regex("""(?<=^|[\s,।?!+\-*/×÷()])${Regex.escape(word)}(?=$|[\s,।?!+\-*/×÷()])"""),
+                Regex("""(?<=^|[\s,।?!+\-*/×÷()])${Regex.escape(normWord)}(?=$|[\s,।?!+\-*/×÷()])"""),
                 digit
             )
         }
@@ -271,7 +455,7 @@ object CommandParser {
             .replace(Regex("""(youtube-এ|youtube এ|youtube|ইউটিউবে|ইউটিউব)""", RegexOption.IGNORE_CASE), "")
             .replace(Regex("""(google-এ|google এ|google|গুগলে|গুগল|chrome-এ|chrome|ক্রোমে)""", RegexOption.IGNORE_CASE), "")
             .replace(Regex("""(ভিডিও|video|ছবি|image|images|photo|photos|picture|pictures)""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""(সার্চ করো|সার্চ|খোঁজো|দেখাও|search for|search|find|show me|play)""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""(সার্চ করো|সার্চ|সারচ|খোঁজো|দেখাও|search for|search|find|show me|play)""", RegexOption.IGNORE_CASE), "")
             .replace(Regex("""-এর\b|\sএর\b"""), "")
             .replace(Regex("""\s+"""), " ")
             .trim()
