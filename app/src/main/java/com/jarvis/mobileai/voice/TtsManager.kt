@@ -37,12 +37,10 @@ class TtsManager(private val context: Context) : TextToSpeech.OnInitListener {
     private val requestCounter = AtomicLong(0L)
 
     companion object {
-        // Google AI Studio-র গম্ভীর সিনেম্যাটিক ভয়েস
         private const val GEMINI_VOICE_NAME = "Charon"
         private const val GEMINI_TTS_MODEL = "gemini-2.5-flash-preview-tts"
         private const val SAMPLE_RATE = 24000
 
-        // অফলাইন ব্যাকআপ ভয়েসের জন্য Charon-স্টাইল গম্ভীর টিউনিং
         private const val OFFLINE_PITCH = 0.78f
         private const val OFFLINE_SPEECH_RATE = 0.94f
     }
@@ -56,14 +54,22 @@ class TtsManager(private val context: Context) : TextToSpeech.OnInitListener {
                 override fun onStart(utteranceId: String?) {}
                 override fun onDone(utteranceId: String?) {
                     utteranceId?.let { id ->
-                        mainHandler.post { pendingCallbacks.remove(id)?.invoke() }
+                        mainHandler.post {
+                            val cb = pendingCallbacks.remove(id)
+                            WakeWordService.resumeAfterSpeaking(300L)
+                            cb?.invoke()
+                        }
                     }
                 }
 
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
                     utteranceId?.let { id ->
-                        mainHandler.post { pendingCallbacks.remove(id)?.invoke() }
+                        mainHandler.post {
+                            val cb = pendingCallbacks.remove(id)
+                            WakeWordService.resumeAfterSpeaking(300L)
+                            cb?.invoke()
+                        }
                     }
                 }
             })
@@ -77,8 +83,8 @@ class TtsManager(private val context: Context) : TextToSpeech.OnInitListener {
             return
         }
 
-        // আগের কোনো কথা চললে তা থামিয়ে নতুন কথা শুরু করা
-        stop()
+        WakeWordService.pauseForSpeaking()
+        stop(resumeMic = false)
         val reqId = requestCounter.incrementAndGet()
 
         val apiKey = GeminiBrain.getApiKey(appContext)
@@ -92,7 +98,6 @@ class TtsManager(private val context: Context) : TextToSpeech.OnInitListener {
                 if (pcmBytes != null && pcmBytes.isNotEmpty()) {
                     playPcmAudio(pcmBytes, reqId, onComplete)
                 } else {
-                    // অনলাইন API কোনো কারণে ব্যর্থ হলে সাথে সাথে অফলাইন গম্ভীর ভয়েসে বলবে
                     mainHandler.post {
                         if (reqId == requestCounter.get()) {
                             speakOffline(cleanText, onComplete)
@@ -213,18 +218,19 @@ class TtsManager(private val context: Context) : TextToSpeech.OnInitListener {
             track.write(pcmBytes, 0, pcmBytes.size)
             track.play()
 
-            // অডিও কতক্ষণ চলবে তা হিসাব করে শেষ হওয়ার পর onComplete কল করা
             val durationMs = ((pcmBytes.size / 2L) * 1000L) / SAMPLE_RATE
             mainHandler.postDelayed({
                 if (reqId == requestCounter.get()) {
                     releaseAudioTrack()
+                    WakeWordService.resumeAfterSpeaking(300L)
                     onComplete?.invoke()
                 }
-            }, durationMs + 150L)
+            }, durationMs + 250L)
         } catch (_: Exception) {
             releaseAudioTrack()
             mainHandler.post {
                 if (reqId == requestCounter.get()) {
+                    WakeWordService.resumeAfterSpeaking(300L)
                     onComplete?.invoke()
                 }
             }
@@ -233,6 +239,7 @@ class TtsManager(private val context: Context) : TextToSpeech.OnInitListener {
 
     private fun speakOffline(text: String, onComplete: (() -> Unit)?) {
         if (!isReady) {
+            WakeWordService.resumeAfterSpeaking(300L)
             onComplete?.invoke()
             return
         }
@@ -267,7 +274,7 @@ class TtsManager(private val context: Context) : TextToSpeech.OnInitListener {
         currentAudioTrack = null
     }
 
-    fun stop() {
+    fun stop(resumeMic: Boolean = true) {
         requestCounter.incrementAndGet()
         releaseAudioTrack()
         try {
@@ -275,10 +282,13 @@ class TtsManager(private val context: Context) : TextToSpeech.OnInitListener {
         } catch (_: Exception) {
         }
         pendingCallbacks.clear()
+        if (resumeMic) {
+            WakeWordService.resumeAfterSpeaking(300L)
+        }
     }
 
     fun shutdown() {
-        stop()
+        stop(resumeMic = false)
         executor.shutdownNow()
         try {
             tts.shutdown()
