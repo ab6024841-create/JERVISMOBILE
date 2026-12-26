@@ -24,6 +24,7 @@ import com.jarvis.mobileai.utils.PermissionHelper
 /**
  * Android 14+ উপযোগী Foreground Service:
  * - ব্যাকগ্রাউন্ডে একটানা কমান্ড শোনে
+ * - JARVIS কথা বলার সময় মাইক পজ রাখে, কথা শেষ হলে আবার চালু করে
  * - "ফিরে এসো" বললে MainActivity সামনে আনে
  * - "বন্ধ হয়ে যাও" বললে সার্ভিস ও অ্যাপ শাটডাউন করে
  */
@@ -44,6 +45,28 @@ class WakeWordService : Service() {
         @Volatile
         var isRunning: Boolean = false
             private set
+
+        @Volatile
+        private var instance: WakeWordService? = null
+
+        @Volatile
+        private var isPausedForSpeaking: Boolean = false
+
+        fun pauseForSpeaking() {
+            isPausedForSpeaking = true
+            instance?.handler?.post {
+                instance?.cleanupRecognizer()
+            }
+        }
+
+        fun resumeAfterSpeaking(delayMs: Long = 300L) {
+            isPausedForSpeaking = false
+            instance?.handler?.post {
+                if (instance?.shouldListen == true) {
+                    instance?.scheduleRestart(delayMs)
+                }
+            }
+        }
     }
 
     private var recognizer: SpeechRecognizer? = null
@@ -52,11 +75,11 @@ class WakeWordService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         createNotificationChannel()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // নোটিফিকেশনের "বন্ধ করুন" বাটন বা অন্য কোথাও থেকে শাটডাউন সিগন্যাল এলে
         if (intent?.action == ACTION_SHUTDOWN_JARVIS) {
             shutdownJarvisCompletely()
             return START_NOT_STICKY
@@ -77,16 +100,18 @@ class WakeWordService : Service() {
         if (!isRunning || !shouldListen) {
             isRunning = true
             shouldListen = true
+            isPausedForSpeaking = false
             startWakeCycle()
         }
 
-        // START_NOT_STICKY দেওয়ায় "বন্ধ হয়ে যাও" বললে Android নিজে থেকে আর চালু করবে না
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
         shouldListen = false
         isRunning = false
+        isPausedForSpeaking = false
+        instance = null
         cleanupRecognizer()
         super.onDestroy()
     }
@@ -94,7 +119,7 @@ class WakeWordService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun startWakeCycle() {
-        if (!shouldListen || !SpeechRecognizer.isRecognitionAvailable(this)) return
+        if (!shouldListen || isPausedForSpeaking || !SpeechRecognizer.isRecognitionAvailable(this)) return
 
         cleanupRecognizer()
 
@@ -110,7 +135,7 @@ class WakeWordService : Service() {
                     override fun onEvent(eventType: Int, params: Bundle?) {}
 
                     override fun onError(error: Int) {
-                        if (!shouldListen) return
+                        if (!shouldListen || isPausedForSpeaking) return
 
                         if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS &&
                             !PermissionHelper.hasAudioPermission(this@WakeWordService)
@@ -119,7 +144,6 @@ class WakeWordService : Service() {
                             return
                         }
 
-                        // মাইক্রোফোন ব্যস্ত থাকলে একটু বেশি সময় অপেক্ষা করে আবার চালু হবে
                         val delay = if (
                             error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
                             error == SpeechRecognizer.ERROR_AUDIO
@@ -132,7 +156,7 @@ class WakeWordService : Service() {
                     }
 
                     override fun onResults(results: Bundle?) {
-                        if (!shouldListen) return
+                        if (!shouldListen || isPausedForSpeaking) return
 
                         val allMatches = results
                             ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
@@ -149,27 +173,23 @@ class WakeWordService : Service() {
                         val lowerMatches = allMatches.map { it.lowercase() }
 
                         when {
-                            // ১. সম্পূর্ণ শাটডাউন কমান্ড
                             isShutdownCommand(lowerMatches) -> {
                                 shutdownJarvisCompletely()
                                 return
                             }
 
-                            // ২. ব্যাকগ্রাউন্ড থেকে অ্যাপ সামনে আনার কমান্ড
                             isComeBackCommand(lowerMatches) -> {
                                 bringJarvisToFront()
                                 scheduleRestart(2000L)
                                 return
                             }
 
-                            // ৩. পুরোনো "Hey JARVIS" ওয়েক-ওয়ার্ড সাপোর্ট
                             isWakeWordCommand(lowerMatches) -> {
                                 openMainWithCommand(primary)
                                 scheduleRestart(3000L)
                                 return
                             }
 
-                            // ৪. ব্যাকগ্রাউন্ডে যেকোনো সরাসরি কমান্ড (MainActivity-তে পাঠাবে)
                             else -> {
                                 broadcastVoiceCommand(primary)
                                 scheduleRestart(800L)
@@ -184,7 +204,6 @@ class WakeWordService : Service() {
                     RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                     RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
                 )
-                // বাংলা ও ইংরেজি মিশ্রিত কমান্ড ভালোভাবে ধরার জন্য bn-IN
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "bn-IN")
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
             }
@@ -274,15 +293,14 @@ class WakeWordService : Service() {
     private fun shutdownJarvisCompletely() {
         shouldListen = false
         isRunning = false
+        isPausedForSpeaking = false
         cleanupRecognizer()
 
-        // MainActivity চালু থাকলে সেটাও বন্ধ হওয়ার সিগন্যাল পাঠাবে
         val shutdownIntent = Intent(ACTION_SHUTDOWN_JARVIS).apply {
             setPackage(packageName)
         }
         sendBroadcast(shutdownIntent)
 
-        // নোটিফিকেশন মুছে সার্ভিস পুরোপুরি বন্ধ করা
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -299,7 +317,7 @@ class WakeWordService : Service() {
     }
 
     private fun scheduleRestart(delayMs: Long) {
-        if (!shouldListen) return
+        if (!shouldListen || isPausedForSpeaking) return
         handler.removeCallbacksAndMessages(null)
         handler.postDelayed({ startWakeCycle() }, delayMs)
     }
