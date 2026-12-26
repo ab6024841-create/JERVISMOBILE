@@ -13,7 +13,8 @@ class SpeechManager(
     private val onRmsChanged: (Float) -> Unit,
     private val onPartialResult: (String) -> Unit,
     private val onFinalResult: (String) -> Unit,
-    private val onError: (String) -> Unit
+    private val onError: (String) -> Unit,
+    private val onFinalCandidates: ((List<String>) -> Unit)? = null
 ) {
     private var speechRecognizer: SpeechRecognizer? = null
     var languageTag: String = "bn-IN" // Switchable between "bn-IN" and "en-IN"
@@ -46,12 +47,19 @@ class SpeechManager(
                 }
 
                 override fun onResults(results: Bundle?) {
-                    val text = results
+                    val candidates = results
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        ?.firstOrNull()
-                        ?.trim()
-                    if (!text.isNullOrEmpty()) {
-                        onFinalResult(text)
+                        ?.map { it.trim() }
+                        ?.filter { it.isNotEmpty() }
+                        ?.distinct()
+                        .orEmpty()
+
+                    if (candidates.isNotEmpty()) {
+                        if (onFinalCandidates != null) {
+                            onFinalCandidates.invoke(candidates)
+                        } else {
+                            onFinalResult(candidates.first())
+                        }
                     } else {
                         onError("কোনো নির্দেশ শোনা যায়নি।")
                     }
@@ -73,15 +81,18 @@ class SpeechManager(
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, languageTag)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
         }
         speechRecognizer?.startListening(intent)
     }
 
     fun stopListening() {
-        speechRecognizer?.stopListening()
-        speechRecognizer?.destroy()
+        speechRecognizer?.let { recognizer ->
+            runCatching { recognizer.stopListening() }
+            runCatching { recognizer.destroy() }
+        }
         speechRecognizer = null
     }
 }
